@@ -528,7 +528,7 @@ class Main(Star):
         # 五、添加或修改关键词回答
         #
         # 指令：添加#关键词#回答
-        # 权限：插件管理员 + 当前群已开启
+        # 权限：插件管理员。群聊录入需要开启当前群。
         # ====================================================
 
         if message.startswith("添加#"):
@@ -544,16 +544,7 @@ class Main(Star):
 
                 return
 
-            if not group_id:
-
-                yield event.plain_result(
-                    "关键词只能在群聊中添加。"
-                )
-
-                return
-
-            if not self.is_group_enabled(group_id):
-
+            if group_id and not self.is_group_enabled(group_id):
                 yield event.plain_result(
                     "当前群聊尚未开启密码管理功能。\n"
                     "请先发送：开启密码管理"
