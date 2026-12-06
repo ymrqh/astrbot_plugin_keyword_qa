@@ -3,22 +3,29 @@ import json
 import os
 import re
 from datetime import datetime, timedelta, timezone
-from random import randint
+from random import choice, randint
 from pathlib import Path
 
 from astrbot.api.event import filter, AstrMessageEvent
+from astrbot.api.message_components import At, Plain
 from astrbot.api.star import Context, Star
 
 
 # ============================================================
 # 关键词自动问答插件
-# 插件版本：v1.2.0
+# 插件版本：v1.3.0
 # 适用：AstrBot v4.3.5
 # ============================================================
 
 
-ANSWER_COST = 15  # 余额以 0.1 狗币为单位保存
+ANSWER_COST = 25  # 余额以 0.1 狗币为单位保存
 SIGN_IN_TZ = timezone(timedelta(hours=8))
+SIGN_IN_QUOTES = (
+    "今天也给自己留一点休息的时间。",
+    "走得慢一点，也是在向前走。",
+    "每天做成一件小事，就值得高兴。",
+    "愿你今天遇到一件意料之外的好事。",
+)
 
 
 class Main(Star):
@@ -67,6 +74,25 @@ class Main(Star):
         self.save_json(self.wallets_file, wallets)
         self.wallets = wallets
 
+    @staticmethod
+    def resolve_credit_target(message: str, event: AstrMessageEvent) -> str:
+        parts = []
+        has_mention = False
+        for component in event.get_messages():
+            if isinstance(component, Plain):
+                parts.append(component.text)
+            elif isinstance(component, At):
+                target = str(component.qq)
+                if target == str(event.get_self_id()) and not "".join(parts).strip():
+                    continue
+                has_mention = True
+                if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", target) or target == "all":
+                    return ""
+                parts.append(f" {target} ")
+            else:
+                parts.append("!")
+        return "".join(parts).strip() if has_mention else message
+
     async def handle_wallet_command(self, message: str, event: AstrMessageEvent) -> str:
         user_id = str(event.get_sender_id()).strip()
         async with self.lock:
@@ -75,24 +101,42 @@ class Main(Star):
                 return f"当前余额：{self.format_coins(balance)} 狗币。"
 
             if message == "签到":
-                today = datetime.now(SIGN_IN_TZ).date().isoformat()
+                today = datetime.now(SIGN_IN_TZ).date()
                 wallet = self.get_wallet(user_id)
-                if wallet["signed_on"] == today:
+                signed_on = wallet["signed_on"]
+                if signed_on == today.isoformat():
                     return "你今天已经签到过了。"
+
+                yesterday = (today - timedelta(days=1)).isoformat()
+                streak = wallet.get("streak", 1) + 1 if signed_on == yesterday else 1
                 reward = randint(1, 5)
                 balance = wallet["balance"] + reward * 10
-                self.save_wallet(user_id, {"balance": balance, "signed_on": today})
-                return f"签到成功，获得 {reward} 狗币。余额：{self.format_coins(balance)} 狗币。"
+                self.save_wallet(user_id, {
+                    "balance": balance,
+                    "signed_on": today.isoformat(),
+                    "streak": streak,
+                })
+                nickname = event.get_sender_name() or user_id
+                return (
+                    f"昵称：{nickname}\n"
+                    f"连续签到天数：{streak} 天\n"
+                    f"今日获得狗币：{reward}\n"
+                    f"狗币余额：{self.format_coins(balance)}\n"
+                    f"tis：{choice(SIGN_IN_QUOTES)}"
+                )
 
             if not self.is_plugin_admin(event):
                 return "权限不足，你不是本插件的管理员。"
+
+            if message.startswith("添加狗币#"):
+                message = self.resolve_credit_target(message, event)
 
             match = re.fullmatch(
                 r"(添加狗币|扣除狗币)#\s*([A-Za-z0-9_-]{1,128})\s*#\s*([0-9]{1,12})(?:\.([0-9]))?",
                 message,
             )
             if not match:
-                return "格式：添加狗币#用户ID#数量 或 扣除狗币#用户ID#数量。数量最多一位小数。"
+                return "格式：添加狗币#用户ID#数量、添加狗币#@用户#数量，或扣除狗币#用户ID#数量。数量最多一位小数。"
             action, target_id, whole, fraction = match.groups()
             amount = int(whole) * 10 + int(fraction or 0)
             if amount == 0:
@@ -306,6 +350,11 @@ class Main(Star):
 
         if group_id:
             group_id = str(group_id).strip()
+
+        if message == "我的ID":
+            event.stop_event()
+            yield event.plain_result(f"你的ID为：{user_id}")
+            return
 
         if message in {"签到", "狗币余额"} or message.startswith(("添加狗币#", "扣除狗币#")):
             event.stop_event()
@@ -622,25 +671,34 @@ class Main(Star):
 
             return
 
-        if group_id:
-            return
-
         answer = self.replies.get(message)
         if answer is None:
             return
 
         event.stop_event()
-        result = event.plain_result(answer)
-        async with self.lock:
-            if not self.is_plugin_admin(event):
-                wallet = self.get_wallet(user_id)
-                balance = wallet["balance"]
-                if balance < ANSWER_COST:
-                    result = event.plain_result("余额不足 1.5 狗币。发送「签到」可领取狗币。")
-                else:
-                    self.save_wallet(user_id, {**wallet, "balance": balance - ANSWER_COST})
+        if group_id and not self.is_plugin_admin(event):
+            yield event.plain_result(
+                "暂不支持非管理员用户在群聊内获取密码，请在本机器人私信内重试"
+            )
+            return
 
-        yield result
+        async with self.lock:
+            wallet = self.get_wallet(user_id)
+            balance = wallet["balance"]
+            cost = 0 if self.is_plugin_admin(event) else ANSWER_COST
+            if balance < cost:
+                text = f"余额不足 {self.format_coins(cost)} 狗币。发送「签到」可领取狗币。"
+            else:
+                balance -= cost
+                if cost:
+                    self.save_wallet(user_id, {**wallet, "balance": balance})
+                text = (
+                    f"{answer}\n"
+                    f"本次消耗：{self.format_coins(cost)}狗币，"
+                    f"剩余狗币：{self.format_coins(balance)}"
+                )
+
+        yield event.plain_result(text)
 
     # ========================================================
     # 插件停止
