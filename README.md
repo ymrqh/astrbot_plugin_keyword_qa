@@ -14,3 +14,5 @@
 | `添加#关键词#回答内容` | 插件管理员在已开启录入的群里添加或覆盖回答。 |
 
 狗币调整支持正整数和一位小数。余额和签到日期保存在 `data/dogcoins.json`，与原来的关键词、管理员和群开关数据一起备份。GitHub 上传只需插件源码和文档。
+
+[插件更新仓库](https://github.com/ymrqh/astrbot_plugin_keyword_qa)

@@ -4,3 +4,4 @@ display_name: 密钥管理插件
 desc: 支持每日签到、狗币余额和私聊关键词回答的插件。
 version: v1.2.0
 author: SHXUE TECHNOLOGY
+repo: https://github.com/ymrqh/astrbot_plugin_keyword_qa
