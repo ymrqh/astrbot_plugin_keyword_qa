@@ -17,14 +17,6 @@ from astrbot.api.star import Context, Star
 # ============================================================
 
 
-# 第一次安装时，在这里填写初始插件管理员的用户ID
-# 例如：
-# INITIAL_ADMINS = {"123456789"}
-#
-# 注意：这里填写 AstrBot 实际获取到的 sender_id
-INITIAL_ADMINS = set()
-
-
 ANSWER_COST = 15  # 余额以 0.1 狗币为单位保存
 SIGN_IN_TZ = timezone(timedelta(hours=8))
 
@@ -75,7 +67,8 @@ class Main(Star):
         self.save_json(self.wallets_file, wallets)
         self.wallets = wallets
 
-    async def handle_wallet_command(self, message: str, user_id: str) -> str:
+    async def handle_wallet_command(self, message: str, event: AstrMessageEvent) -> str:
+        user_id = str(event.get_sender_id()).strip()
         async with self.lock:
             if message == "狗币余额":
                 balance = self.get_wallet(user_id)["balance"]
@@ -91,7 +84,7 @@ class Main(Star):
                 self.save_wallet(user_id, {"balance": balance, "signed_on": today})
                 return f"签到成功，获得 {reward} 狗币。余额：{self.format_coins(balance)} 狗币。"
 
-            if not self.is_plugin_admin(user_id):
+            if not self.is_plugin_admin(event):
                 return "权限不足，你不是本插件的管理员。"
 
             match = re.fullmatch(
@@ -174,27 +167,8 @@ class Main(Star):
                 f"[关键词问答] 关键词数据库读取失败：{e}"
             )
 
-        # ----------------------------------------------------
-        # 初始化管理员数据库
-        #
-        # 只有首次创建时才导入 INITIAL_ADMINS。
-        # 后续以 admins.json 为准，避免删除管理员后
-        # 重启又自动恢复。
-        # ----------------------------------------------------
-
         if not self.admins_file.exists():
-
-            initial_admins = {
-                str(x).strip()
-                for x in INITIAL_ADMINS
-                if str(x).strip()
-                and str(x) != "在这里填写你的QQ号"
-            }
-
-            self.save_json(
-                self.admins_file,
-                sorted(initial_admins)
-            )
+            self.save_json(self.admins_file, [])
 
         try:
 
@@ -299,9 +273,9 @@ class Main(Star):
     # 权限判断
     # ========================================================
 
-    def is_plugin_admin(self, user_id: str) -> bool:
+    def is_plugin_admin(self, event: AstrMessageEvent) -> bool:
 
-        return str(user_id).strip() in self.admins
+        return event.is_admin() or str(event.get_sender_id()).strip() in self.admins
 
     # ========================================================
     # 群聊状态判断
@@ -335,7 +309,7 @@ class Main(Star):
 
         if message in {"签到", "狗币余额"} or message.startswith(("添加狗币#", "扣除狗币#")):
             event.stop_event()
-            yield event.plain_result(await self.handle_wallet_command(message, user_id))
+            yield event.plain_result(await self.handle_wallet_command(message, event))
             return
 
         # ====================================================
@@ -349,7 +323,7 @@ class Main(Star):
 
             event.stop_event()
 
-            if not self.is_plugin_admin(user_id):
+            if not self.is_plugin_admin(event):
 
                 yield event.plain_result(
                     "权限不足，你不是本插件的管理员。"
@@ -411,7 +385,7 @@ class Main(Star):
 
             event.stop_event()
 
-            if not self.is_plugin_admin(user_id):
+            if not self.is_plugin_admin(event):
 
                 yield event.plain_result(
                     "权限不足，你不是本插件的管理员。"
@@ -436,15 +410,6 @@ class Main(Star):
 
                     yield event.plain_result(
                         f"用户 {target_id} 不是插件管理员。"
-                    )
-
-                    return
-
-                # 不允许删除最后一名管理员
-                if len(self.admins) <= 1:
-
-                    yield event.plain_result(
-                        "无法删除最后一位插件管理员。"
                     )
 
                     return
@@ -480,7 +445,7 @@ class Main(Star):
 
                 return
 
-            if not self.is_plugin_admin(user_id):
+            if not self.is_plugin_admin(event):
 
                 yield event.plain_result(
                     "权限不足，你不是本插件的管理员。"
@@ -529,7 +494,7 @@ class Main(Star):
 
                 return
 
-            if not self.is_plugin_admin(user_id):
+            if not self.is_plugin_admin(event):
 
                 yield event.plain_result(
                     "权限不足，你不是本插件的管理员。"
@@ -570,7 +535,7 @@ class Main(Star):
 
             event.stop_event()
 
-            if not self.is_plugin_admin(user_id):
+            if not self.is_plugin_admin(event):
 
                 yield event.plain_result(
                     "权限不足，你不是本插件的管理员，"
@@ -676,7 +641,7 @@ class Main(Star):
         event.stop_event()
         result = event.plain_result(answer)
         async with self.lock:
-            if not self.is_plugin_admin(user_id):
+            if not self.is_plugin_admin(event):
                 wallet = self.get_wallet(user_id)
                 balance = wallet["balance"]
                 if balance < ANSWER_COST:
