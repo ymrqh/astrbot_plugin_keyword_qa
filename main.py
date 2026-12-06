@@ -10,10 +10,15 @@ from astrbot.api.event import filter, AstrMessageEvent
 from astrbot.api.message_components import At, Plain
 from astrbot.api.star import Context, Star
 
+try:
+    from astrbot.api.util import get_astrbot_data_path
+except ImportError:
+    from astrbot.core.utils.astrbot_path import get_astrbot_data_path
+
 
 # ============================================================
 # 关键词自动问答插件
-# 插件版本：v1.3.0
+# 插件版本：v1.3.1
 # 适用：AstrBot v4.3.5
 # ============================================================
 
@@ -37,12 +42,19 @@ class Main(Star):
         # 数据目录
         # ====================================================
 
-        self.data_dir = Path(__file__).resolve().parent / "data"
+        legacy_dir = Path(__file__).resolve().parent / "data"
+        self.data_dir = Path(get_astrbot_data_path()) / "plugin_data" / "astrbot_plugin_keyword_qa"
         self.data_dir.mkdir(parents=True, exist_ok=True)
 
         self.replies_file = self.data_dir / "replies.json"
         self.admins_file = self.data_dir / "admins.json"
         self.groups_file = self.data_dir / "groups.json"
+        self.wallets_file = self.data_dir / "dogcoins.json"
+
+        for destination in (self.replies_file, self.admins_file, self.groups_file, self.wallets_file):
+            source = legacy_dir / destination.name
+            if not destination.exists() and source.is_file():
+                self.save_json(destination, json.loads(source.read_text(encoding="utf-8-sig")))
 
         # 数据操作锁
         self.lock = asyncio.Lock()
@@ -54,7 +66,6 @@ class Main(Star):
 
         # 初始化数据
         self.load_data()
-        self.wallets_file = self.data_dir / "dogcoins.json"
         self.wallets = (
             json.loads(self.wallets_file.read_text(encoding="utf-8"))
             if self.wallets_file.exists()
